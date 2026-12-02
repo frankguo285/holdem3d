@@ -601,7 +601,8 @@ const fmt=n=>Math.round(+n||0).toLocaleString('en-US');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const SUB=!!(window.crypto&&crypto.subtle&&window.isSecureContext!==false);
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const LS={get(k,d){try{const v=localStorage.getItem('hp-'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('hp-'+k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem('hp-'+k)}catch(e){}}};
+const LS={get(k,d){try{const v=localStorage.getItem('hp3-'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('hp3-'+k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem('hp3-'+k)}catch(e){}}};
+try{for(const k of['nick','lang','snd','fc','nb','form'])if(localStorage.getItem('hp3-'+k)==null&&localStorage.getItem('hp-'+k)!=null)localStorage.setItem('hp3-'+k,localStorage.getItem('hp-'+k))}catch(e){}
 const T={zh:{
 brand:'德州扑克 3D',lobH:'今晚开一桌德州',lobP:'无限注德州扑克，最多 8 人同桌。牌桌实时同步，每个人只看得到自己的底牌。',
 online:'和朋友联机',onlineP:'你来开桌当房主，朋友打开同一个页面就能看到牌桌并入座。',practice:'单机练习',practiceP:'和电脑对手打几手，熟悉操作和节奏。',
@@ -2127,10 +2128,11 @@ function loadPeerJS(){return new Promise((res,rej)=>{if(window.Peer)return res()
 function myUid(){let u=LS.get('uid',null);if(!u){u='u'+Math.random().toString(36).slice(2,12);LS.set('uid',u)}return u}
 function p2pRoom(name){
   const hubId=PFX+name,uid=myUid(),others=new Map(),hs=[],conns=new Map();
-  let peer=null,isHub=false,hub=null,myId=null,mine={},cached=Object.freeze([]),closed=false,ok=false,connecting=false,lastIn=Date.now(),discAt=0,dropHub=null,hubHb=false;
-  const seen=new Map(),hbOn=new Set(),ltOf=new Map(),dupH=[];let dupped=false;
+  let peer=null,isHub=false,hub=null,myId=null,mine={},cached=Object.freeze([]),closed=false,ok=false,connecting=false,dropHub=null,lastRe=0;
+  let pingN=0,pingAt=0,lastPong=0,pongSeen=false,misses=0;
+  const ltOf=new Map(),dupH=[];let dupped=false;
   /* one tab per browser at a table: the most recently opened tab wins, older ones are told to stop */
-  const dupOut=(c,id)=>{if(!c)return;try{c.send({t:'dup'})}catch(e){}setTimeout(()=>{try{c.close()}catch(e){}},400);conns.delete(id);seen.delete(id);hbOn.delete(id);ltOf.delete(id);if(others.has(id)){others.delete(id);fire();bc({t:'bye',peer:id})}};
+  const dupOut=(c,id)=>{if(!c)return;try{c.send({t:'dup'})}catch(e){}setTimeout(()=>{try{c.close()}catch(e){}},400);conns.delete(id);ltOf.delete(id);if(others.has(id)){others.delete(id);fire();bc({t:'bye',peer:id})}};
   const beDup=()=>{if(dupped)return;dupped=true;closed=true;try{clearInterval(hbT)}catch(e){}const p0=peer;peer=null;hub=null;ok=false;others.clear();fire();setTimeout(()=>{try{if(p0)p0.destroy()}catch(e){}},300);for(const h of dupH.slice())try{h()}catch(e){}};
   const meObj=()=>Object.freeze({peer:myId||'local',by:uid,isMe:true,sameTab:true,kind:'viewer',guest:false,presence:dfz(JSON.parse(JSON.stringify(mine))),updatedAt:Date.now()});
   const fire=()=>{cached=Object.freeze([meObj(),...others.values()]);for(const h of hs.slice()){try{h({peers:cached,joined:[],left:[],updated:[]})}catch(e){console.error(e)}}};
@@ -2140,14 +2142,14 @@ function p2pRoom(name){
   const sendMine=()=>{if(isHub)bc({t:'p',peer:myId,by:uid,lt:PAGE_T,presence:mine});else if(hub&&hub.open)try{hub.send({t:'p',by:uid,lt:PAGE_T,presence:mine})}catch(e){}};
   function hubConn(c){
     c.on('open',()=>{conns.set(c.peer,c);try{c.send({t:'snap',list:[{peer:myId,by:uid,presence:mine},...[...others.values()].map(o=>({peer:o.peer,by:o.by,presence:o.presence}))]})}catch(e){}});
-    c.on('data',m=>{seen.set(c.peer,Date.now());if(m&&m.t==='hb'){hbOn.add(c.peer);return}if(m&&m.t==='p'&&conns.get(c.peer)===c){const by=typeof m.by==='string'?m.by.slice(0,40):null,lt=+m.lt||0;
+    c.on('data',m=>{if(m&&m.t==='ping'){try{c.send({t:'pong',n:m.n})}catch(e){}return}if(m&&m.t==='p'&&conns.get(c.peer)===c){const by=typeof m.by==='string'?m.by.slice(0,40):null,lt=+m.lt||0;
       if(by&&by===uid){if(lt>PAGE_T)beDup();else dupOut(c,c.peer);return}
       if(by)for(const[id,o]of[...others])if(id!==c.peer&&o.by===by){if((ltOf.get(id)||0)>lt){dupOut(c,c.peer);return}dupOut(conns.get(id),id);others.delete(id);bc({t:'bye',peer:id})}
       ltOf.set(c.peer,lt);setO(c.peer,m.by,m.presence);bc({t:'p',peer:c.peer,by:m.by,presence:m.presence},c.peer)}});
-    const gone=()=>{if(conns.get(c.peer)===c){conns.delete(c.peer);seen.delete(c.peer);hbOn.delete(c.peer);setO(c.peer,null,null);bc({t:'bye',peer:c.peer})}};
+    const gone=()=>{if(conns.get(c.peer)===c){conns.delete(c.peer);ltOf.delete(c.peer);setO(c.peer,null,null);bc({t:'bye',peer:c.peer})}};
     c.on('close',gone);c.on('error',gone);
   }
-  function clientData(m){lastIn=Date.now();if(m&&m.t==='hb')hubHb=true;if(m&&m.t==='dup'){beDup();return}if(!m||typeof m!=='object'||m.t==='hb')return;
+  function clientData(m){if(!m||typeof m!=='object')return;if(m.t==='pong'){pongSeen=true;misses=0;lastPong=Math.max(lastPong,+m.n||0);return}if(m.t==='dup'){beDup();return}
     if(m.t==='snap'){others.clear();for(const e of m.list||[])if(e&&e.peer&&e.peer!==myId)others.set(e.peer,mkO(e.peer,e.by,e.presence));fire()}
     else if(m.t==='p'&&m.peer!==myId)setO(m.peer,m.by,m.presence);
     else if(m.t==='bye')setO(m.peer,null,null)}
@@ -2161,8 +2163,9 @@ function p2pRoom(name){
     while(!closed){
       const h=await mk(hubId);
       if(closed){if(h.p)h.p.destroy();return}
-      if(h.p){peer=h.p;myId=hubId;isHub=true;ok=true;discAt=0;peer.on('connection',hubConn);const pp=peer;
-        peer.on('disconnected',()=>{if(!closed&&peer===pp){discAt=discAt||Date.now();try{peer.reconnect()}catch(e){}}});peer.on('open',()=>{if(peer===pp)discAt=0});peer.on('error',()=>{});
+      if(h.p){peer=h.p;myId=hubId;isHub=true;ok=true;peer.on('connection',hubConn);const pp=peer;
+        /* losing the signalling server only stops new joiners; players already connected keep playing */
+        peer.on('disconnected',()=>{if(!closed&&peer===pp){lastRe=Date.now();try{peer.reconnect()}catch(e){}}});peer.on('error',()=>{});
         fire();sendMine();return}
       if(h.err!=='unavailable-id'){await sleep(1500);continue}
       const cl=await mk(null);if(closed){if(cl.p)cl.p.destroy();return}
@@ -2170,29 +2173,30 @@ function p2pRoom(name){
       const c=await new Promise(r=>{let d=false;const fin=v=>{if(!d){d=true;r(v)}};const k=cl.p.connect(hubId,{reliable:true,serialization:'json'});
         k.on('open',()=>fin(k));k.on('error',()=>fin(null));cl.p.on('error',()=>fin(null));setTimeout(()=>fin(null),10000)});
       if(!c){try{cl.p.destroy()}catch(e){}await sleep(700+Math.random()*900);continue}
-      peer=cl.p;myId=cl.id;hub=c;isHub=false;ok=true;lastIn=Date.now();hubHb=false;hub.on('data',clientData);peer.on('error',()=>{});
+      peer=cl.p;myId=cl.id;hub=c;isHub=false;ok=true;pongSeen=false;misses=0;pingAt=Date.now();hub.on('data',clientData);peer.on('error',()=>{});
       const lost=()=>{if(hub!==c)return;hub=null;dropHub=null;ok=false;others.clear();fire();try{c.close()}catch(e){}try{peer.destroy()}catch(e){}peer=null;if(!closed&&!dupped)setTimeout(connect,900+Math.random()*1200)};dropHub=lost;
       hub.on('close',lost);hub.on('error',lost);
       peer.on('disconnected',()=>{if(!closed&&peer)try{peer.reconnect()}catch(e){}});
       fire();sendMine();return;
     }
   }
-  /* start over: used when the page wakes up, or the line went quiet */
+  /* start over: only when our own connection is gone for good (page restored from the back/forward cache, peer destroyed) */
   function restart(){if(closed)return;const p0=peer;hub=null;dropHub=null;peer=null;isHub=false;ok=false;
-    for(const c of conns.values())try{c.close()}catch(e){}conns.clear();seen.clear();hbOn.clear();others.clear();fire();try{if(p0)p0.destroy()}catch(e){}
+    for(const c of conns.values())try{c.close()}catch(e){}conns.clear();ltOf.clear();others.clear();fire();try{if(p0)p0.destroy()}catch(e){}
     setTimeout(connect,300+Math.random()*700)}
-  /* heartbeat: the hub pings everyone, clients ping the hub; a silent line is dropped and rebuilt */
+  /* a player checks the line by pinging the hub, which answers at once (answers are not slowed down in background tabs).
+     A line is only rebuilt after the hub has answered before and then stops answering. */
+  function probe(wake){if(closed||isHub||!hub||!hub.open)return;const n=++pingN;pingAt=Date.now();try{hub.send({t:'ping',n})}catch(e){}
+    setTimeout(()=>{if(closed||isHub||!hub||lastPong>=n||!pongSeen)return;misses++;if((wake||misses>=2)&&dropHub)dropHub();else probe(false)},6000)}
   function beat(){if(closed)return;const now=Date.now();
-    if(isHub&&peer){for(const[id,c]of[...conns]){try{c.send({t:'hb'})}catch(e){}
-        if(hbOn.has(id)&&now-(seen.get(id)||now)>15000){try{c.close()}catch(e){}conns.delete(id);seen.delete(id);hbOn.delete(id);setO(id,null,null);bc({t:'bye',peer:id})}}
-      if(peer.destroyed||(discAt&&now-discAt>9000))restart()}
-    else if(hub){try{hub.send({t:'hb'})}catch(e){}if(hubHb&&now-lastIn>12000&&dropHub)dropHub()}
+    if(isHub&&peer){if(peer.destroyed)restart();else if(peer.disconnected&&now-lastRe>15000){lastRe=now;try{peer.reconnect()}catch(e){}}}
+    else if(hub){if(!D.hidden&&now-pingAt>20000)probe(false)}
     else if(!connecting&&!peer)connect()}
-  const hbT=setInterval(beat,4000);
+  const hbT=setInterval(beat,5000);
   const ready=connect();
   addEventListener('pagehide',()=>{try{if(peer)peer.destroy()}catch(e){}});
   addEventListener('pageshow',e=>{if(e.persisted)restart()});
-  D.addEventListener('visibilitychange',()=>{if(!D.hidden){if(isHub&&peer&&(peer.destroyed||peer.disconnected))restart();else beat()}});
+  D.addEventListener('visibilitychange',()=>{if(D.hidden||closed)return;if(isHub){if(peer&&peer.destroyed)restart();else if(peer&&peer.disconnected){lastRe=Date.now();try{peer.reconnect()}catch(e){}}}else if(hub)probe(true);else if(!connecting&&!peer)connect()});
   return{name,ready,
     presence:async patch=>{for(const k in patch){if(patch[k]===null)delete mine[k];else mine[k]=JSON.parse(JSON.stringify(patch[k]))}fire();sendMine()},
     peers:()=>cached,
